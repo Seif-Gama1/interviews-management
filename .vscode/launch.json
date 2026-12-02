@@ -1,0 +1,32 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "App — Admin (seif)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/main.py",
+      "console": "integratedTerminal",
+      "args": ["--windowed", "--user", "seif"],
+      "justMyCode": true,
+      "presentation": { "group": "1-app", "order": 1 }
+    },
+    {
+      "name": "App — Commander",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/main.py",
+      "console": "integratedTerminal",
+      "args": ["--windowed", "--user", "commander"],
+      "justMyCode": true,
+      "presentation": { "group": "1-app", "order": 2 }
+    }
+  ],
+  "compounds": [
+    {
+      "name": "App — Admin + Commander",
+      "configurations": ["App — Admin (seif)", "App — Commander"],
+      "stopAll": true
+    }
+  ]
+}
