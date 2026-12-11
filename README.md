@@ -1,12 +1,29 @@
-# منظومة إدارة الوحدة (PyQt6)
+# منظومة الاستدعاء والمقابلات (PyQt6)
 
     pip install -r requirements.txt
     python main.py
 
 ## First run
 The app creates `data/unit_data.xlsx` (with sample officers / vehicles / services) and shows the login window in
-**"create administrator"** mode. That first account is the admin. After that, admins add users from the sidebar
-(**إدارة المستخدمين**). Passwords are stored only as salted PBKDF2 hashes.
+**"create administrator"** mode. That first account is the admin. After that, admins get a dedicated
+**إدارة المستخدمين** tab in the main menu (also linked at the bottom of the sidebar) to create users, reset any
+user's password, and enable/disable accounts or change roles. Passwords are stored only as salted PBKDF2 hashes.
+
+## Profile photos
+Each user can have a photo, stored in `assets/photos/users/<username>.png` (name recorded in the `photo` column of
+the `users` sheet). Admins can set it when creating a user or with the `🖼 صورة` button in إدارة المستخدمين; every user
+can also change their own photo from the `🖼 تغيير الصورة` sidebar link. Without a photo, the header avatar shows
+the user's initial.
+
+## Interview voice alerts
+On commander PCs, pending interview alerts are spoken using the local Piper Arabic male voice at 1.2× speed, using
+the person's rank and first two name parts. Install the project dependencies, then download `ar_JO-clartts-medium`
+from the project root:
+
+    python -m piper_tts.download_voices ar_JO-clartts-medium
+
+The downloaded model is kept out of version control. Speech is generated and played locally; names are not sent to
+an external service. The speech service uses a replaceable backend interface in `app/speech.py` for future TTS changes.
 
 ## Excel database
 Everything lives in one workbook, one sheet per table (`officers`, `summons`, `interviews`, `vehicles`, `services`,
@@ -34,7 +51,7 @@ Fine for a handful of simultaneous users. For many users or heavy writes, move t
 
 ## Code map
 - `app/excel_db.py` – Excel storage: locking, atomic saves, daily backups
-- `app/auth.py`     – users, password hashing, roles (admin / user)
+- `app/auth.py`     – users, password hashing, roles (admin / commander)
 - `app/login.py`    – login window (also first-run admin setup, 5 wrong tries → 30 s lock)
 - `app/admin.py`    – user management + change password
 - `app/store.py`    – app state; every action is a locked transaction; watches the file for other users' changes

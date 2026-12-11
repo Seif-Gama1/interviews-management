@@ -1,6 +1,26 @@
-data/
-app.log
+# Python and builds
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 venv/
+build/
+dist/
+*.spec
+
+# Runtime files
+*.log
+call.wav
+config.json
+
+# Real unit data and personal photos
+data/
+assets/photos/*
+!assets/photos/.gitkeep
+!assets/photos/vehicles/
+
+# Voice models (large, download separately)
+*.onnx
+*.onnx.json
+
+# Editor
+.vscode/

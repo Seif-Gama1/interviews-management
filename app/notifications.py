@@ -1,4 +1,4 @@
-"""Pending-action notifications: a small popup + sound that repeats every 5 minutes.
+"""Pending-action notifications: a popup sized to its content + sound that repeats every 5 minutes.
 
 The rules are derived from the shared Excel data, so every PC on the LAN sees the same pending
 actions. Only the side that must act receives the reminder.
@@ -17,10 +17,12 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabel,
 
 from .auth import ADMIN
 from .sample import ar
+from .speech import SPEECH_AFTER_CHIME_MS, SpeechService
 from .store import ORDER_NEW, ORDER_RECEIVED, PENDING_INTERVIEW
 from .ui import btn, clear_layout, label
 
-REPEAT_SECONDS = 5 * 60          # the reminder repeats after five minutes without action
+REPEAT_SECONDS = 5 * 60          # commander: the reminder repeats after five minutes without action
+ADMIN_REPEAT_SECONDS = 60        # admin (مكتب المتابعة) needs a tighter one-minute reminder
 CHECK_MS = 30_000
 
 
@@ -57,12 +59,13 @@ def pending_items(store, role: str) -> list[dict]:
             o = store._find(oid)
             if o is None:
                 continue
+            received = bool(info.get("received"))
             items.append({
                 "source": f"summon|{oid}|{info.get('iso', '')}",
-                "text": (f"استدعاء بانتظار تأكيد الحضور: {o['rank']} {o['name']} "
-                         f"({info.get('method', 'شخصياً')})"),
+                "text": (f"استدعاء {'تم استلامه — بانتظار تأكيد الحضور' if received else 'بانتظار الاستلام'}: "
+                         f"{o['rank']} {o['name']} ({info.get('method', 'شخصياً')})"),
                 "page": 0,
-                "tone": "#B7751B",
+                "tone": "#178264" if received else "#B7751B",
             })
     else:
         # Commander: interviews scheduled by the admin wait for the commander to accept them.
@@ -71,10 +74,18 @@ def pending_items(store, role: str) -> list[dict]:
                 continue
             reason = r.get("reason", "")
             suffix = f" — {reason}" if reason and reason != "—" else ""
+            name = str(r.get("name") or "").strip()
+            spoken_name = " ".join(name.split()[:2])
+            rank = str(r.get("rank") or "").strip()
+            # Keep the names as appositions to the rank, not as a genitive chain.
+            spoken_rank = " ".join(
+                part if part.startswith("ال") else f"ال{part}" for part in rank.split())
+            spoken_label = " ".join(part for part in (spoken_rank, spoken_name) if part)
             items.append({
-                "source": (f"interview|{r.get('name', '')}|{r.get('rank', '')}|"
+                "source": (f"interview|{name}|{rank}|"
                            f"{r.get('date_iso', '')}"),
-                "text": (f"مقابلة بانتظار تأكيدك: {r.get('rank', '')} {r.get('name', '')}{suffix}"),
+                "text": (f"مقابلة بانتظار تأكيدك: {rank} {name}{suffix}"),
+                "speech_text": f"{spoken_label} يريد المقابلة",
                 "page": 1,
                 "tone": "#B7751B",
             })
@@ -153,6 +164,7 @@ class NotificationPopup(QDialog):
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
         self.setMinimumWidth(620)
         self.setMaximumWidth(760)
+        self.setMinimumHeight(140)
 
         v = QVBoxLayout(self)
         v.setContentsMargins(24, 22, 24, 18)
@@ -169,7 +181,7 @@ class NotificationPopup(QDialog):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setMaximumHeight(380)
+        self.scroll.setMinimumHeight(80)
         self.scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }"
                                   " QScrollArea > QWidget > QWidget { background: transparent; }")
         self.host = QWidget()
@@ -207,7 +219,31 @@ class NotificationPopup(QDialog):
                         Qt.AlignmentFlag.AlignVCenter)
             self.list_box.addWidget(row)
         self.list_box.addStretch()
+
+        # Grow with the number of notifications instead of forcing the user to resize the window.
+        # Cap at the screen height so a large backlog still stays usable via the scroll area.
+        self.host.adjustSize()
+        content_h = self.host.sizeHint().height()
+        screen = QApplication.primaryScreen()
+        available_h = screen.availableGeometry().height() if screen is not None else 800
+        max_content_h = max(160, available_h - 220)   # room for title, header, footer and window chrome
+        list_h = min(content_h, max_content_h)
+        self.scroll.setMinimumHeight(list_h)
+        self.scroll.setMaximumHeight(list_h)
         self.adjustSize()
+        self._center_on_screen()
+
+    def _center_on_screen(self) -> None:
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        width = min(self.width(), area.width() - 24)
+        height = min(self.height(), area.height() - 24)
+        if (width, height) != (self.width(), self.height()):
+            self.resize(width, height)
+        self.move(area.left() + (area.width() - self.width()) // 2,
+                  area.top() + (area.height() - self.height()) // 2)
 
     def _open(self, item: dict) -> None:
         self.window.open_notification(item["page"])
@@ -222,8 +258,10 @@ class NotificationManager(QObject):
         self.window = window
         self.store = store
         self.role = (user or {}).get("role", "")
+        self.repeat_seconds = ADMIN_REPEAT_SECONDS if self.role == ADMIN else REPEAT_SECONDS
         self.popup = NotificationPopup(window)
         self.sound = NotificationSound(Path(root))
+        self.speech = SpeechService(Path(root), self) if self.role != ADMIN else None
         self._last_sources: tuple[str, ...] = ()
         self._last_alert = 0.0
 
@@ -243,6 +281,8 @@ class NotificationManager(QObject):
         self._start.stop()
         self.popup.close()
         self.popup.deleteLater()
+        if self.speech is not None:
+            self.speech.stop()
 
     def _items(self) -> list[dict]:
         return pending_items(self.store, self.role)
@@ -257,8 +297,11 @@ class NotificationManager(QObject):
 
         sources = tuple(sorted({item["source"] for item in items}))
         now = time.monotonic()
-        changed = sources != self._last_sources
-        due = self._last_alert == 0 or (now - self._last_alert) >= REPEAT_SECONDS
+        new_sources = set(sources) - set(self._last_sources)
+        # Only genuinely new actions re-alert. Resolving one of several pending interviews must
+        # silently update the list instead of popping the remaining ones back up in the user's face.
+        arrived = bool(new_sources)
+        due = self._last_alert == 0 or (now - self._last_alert) >= self.repeat_seconds
 
         if not self.window.isVisible():
             self._last_alert = 0
@@ -268,18 +311,23 @@ class NotificationManager(QObject):
             return
 
         self._last_sources = sources
-        if changed or due:
+        if arrived or due:
             self.popup.set_items(items)
             self.popup.show()
             self.popup.raise_()
             self.popup.activateWindow()
             self.sound.play()
+            if arrived:
+                announced = [item for item in items
+                             if item.get("speech_text") and item["source"] in new_sources]
+                if announced:
+                    QTimer.singleShot(SPEECH_AFTER_CHIME_MS, lambda: self._announce(announced))
             self._last_alert = now
         elif self.popup.isVisible():
             self.popup.set_items(items)
 
     def show_now(self) -> None:
-        """Manual popup from the header bell — no sound, no reset of the 5-minute timer."""
+        """Manual popup from the header bell — silent and without resetting the reminder timer."""
         items = self._items()
         if not items:
             self.window.show_toast("لا توجد إجراءات معلّقة حالياً")
@@ -288,3 +336,7 @@ class NotificationManager(QObject):
         self.popup.show()
         self.popup.raise_()
         self.popup.activateWindow()
+
+    def _announce(self, items) -> None:
+        if self.speech is not None:
+            self.speech.announce(item["speech_text"] for item in items if item.get("speech_text"))

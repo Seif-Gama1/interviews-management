@@ -128,7 +128,7 @@ def make_services() -> list[dict]:
     return [
         # شاي / قهوة / نسكافيه share two pools; شاي has a third:
         #   pool A: سادة / بلبن        pool B: سادة / على الريحة / مظبوط / زيادة        شاي pool C: خفيف / ثقيل / عادي
-        {"name": "شاي", "icon": "🍵", "options": ["سادة", "بلبن"], "multi": False, "pools": CAFFEINE_POOLS + [TEA_POOL]},
+        {"name": "شاي", "icon": "☕", "options": ["سادة", "بلبن"], "multi": False, "pools": CAFFEINE_POOLS + [TEA_POOL]},
         {"name": "قهوة", "icon": "☕", "options": ["سادة", "بلبن"], "multi": False, "pools": CAFFEINE_POOLS},
         {"name": "نسكافيه", "icon": "🥤", "options": ["سادة", "بلبن"], "multi": False, "pools": CAFFEINE_POOLS},
         {"name": "تجهيز غداء", "icon": "🍽️", "options": ["فراخ مشوية", "كفتة", "أرز وخضار", "مكرونة بشاميل"], "multi": False},

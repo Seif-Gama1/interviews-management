@@ -4,27 +4,32 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton,
-                             QScrollArea, QStackedWidget, QStyle, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+                             QPushButton, QScrollArea, QStackedWidget, QStyle, QToolButton, QVBoxLayout, QWidget)
 
-from .admin import UsersDialog, change_password
-from .auth import ADMIN, ROLE_LABEL, Auth
+from .admin import change_password
+from .auth import ADMIN, ROLE_LABEL, Auth, AuthError
+from .excel_db import DBError
 from .lansync import LanSync
 from .notifications import NotificationManager
 from .pages.cafeteria import CafeteriaPage
 from .pages.interviews import InterviewsPage
 from .pages.personnel import PersonnelPage
 from .pages.summons import SummonsPage
+from .pages.users import UsersPage
 from .pages.vehicles import VehiclesPage
 from .sample import ar, ar_date, ar_weekday
 from .store import Store
-from .ui import label
+from .ui import UserAvatar, label
+from .user_photos import choose_and_save_photo, user_photo_path
 
 NAV = [("الاستدعاء", "📞", "الاستدعاء"),
        ("المقابلات", "📅", "المقابلات"),
        ("الضباط وصف الضباط\nالموجودين بالوحدة", "👥", "الضباط وصف الضباط"),
        ("الكافيتيريا", "☕", "الكافيتيريا"),
-       ("تتبع السيارات", "🚗", "تتبع السيارات")]
+       ("تتبع السيارات", "🚗", "تتبع السيارات"),
+       ("إدارة المستخدمين", "👤", "إدارة المستخدمين")]   # admin only, kept last so other page indices stay stable
+USERS_PAGE = len(NAV) - 1
 
 
 class MainWindow(QMainWindow):
@@ -32,9 +37,9 @@ class MainWindow(QMainWindow):
 
     def __init__(self, root: Path, store: Store, auth: Auth, user: dict):
         super().__init__()
-        self.setWindowTitle(f"منظومة إدارة الوحدة — {user.get('full_name', '')}")
+        self.setWindowTitle(f"منظومة الاستدعاء والمقابلات — {user.get('full_name', '')}")
         self.setMinimumSize(1200, 700)
-        self.store, self.auth, self.user = store, auth, user
+        self.store, self.auth, self.user, self.root = store, auth, user, root
         self._logging_out = False
 
         central = QWidget()
@@ -50,9 +55,12 @@ class MainWindow(QMainWindow):
         main.addWidget(self._header())
         self.stack = QStackedWidget()
         self.stack.setObjectName("PageHost")
-        pages = [SummonsPage(self.store), InterviewsPage(self.store, self.user),
+        pages = [SummonsPage(self.store, self.user), InterviewsPage(self.store, self.user),
                  PersonnelPage(self.store, root / "assets" / "photos", self.user),
-                 CafeteriaPage(self.store, self.user), VehiclesPage(self.store)]
+                 CafeteriaPage(self.store, self.user), VehiclesPage(self.store, self.user)]
+        is_admin = self.user["role"] == ADMIN
+        if is_admin:
+            pages.append(UsersPage(self.auth, self.user, root, self._on_users_changed))
         for p in pages:
             sa = QScrollArea()
             sa.setWidgetResizable(True)
@@ -88,18 +96,24 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(side)
         v.setContentsMargins(18, 26, 18, 18)
         v.setSpacing(6)
-        title = QLabel("🛡  إدارة الوحدة")
-        title.setStyleSheet("font-size:22px; font-weight:800;")
+        title = QLabel("منظومة الاستدعاء والمقابلات")
+        title.setStyleSheet("font-size:17px; font-weight:800;")
+        title.setWordWrap(True)                             # long name wraps inside the 280px sidebar
         v.addWidget(title)
         v.addWidget(label("منظومة الإدارة الداخلية", "SideSub"))
         v.addSpacing(18)
         v.addWidget(label("القائمة الرئيسية", "SideSection"))
         self.nav_group = QButtonGroup(self)
         for i, (text, icon, _short) in enumerate(NAV):
+            if i == USERS_PAGE and self.user["role"] != ADMIN:   # admins only; other pages keep their indices
+                continue
+            if i == 4 and self.user["role"] != ADMIN:            #TODO temporarily hide vehicle tracking from admins
+                continue
             b = QPushButton(f"{icon}   {text}")
             b.setObjectName("Nav")
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             self.nav_group.addButton(b, i)
             b.clicked.connect(lambda _c=False, i=i: self.go(i))
             v.addWidget(b)
@@ -112,7 +126,8 @@ class MainWindow(QMainWindow):
         sv.addWidget(self.sync_title)
         sv.addWidget(self.sync_sub)
         v.addWidget(status)
-        links = [("🔑   تغيير كلمة المرور", self.change_password)]
+        links = [("🖼   تغيير الصورة", self.change_photo),
+                 ("🔑   تغيير كلمة المرور", self.change_password)]
         if self.user["role"] == ADMIN:
             links.insert(0, ("👤   إدارة المستخدمين", self.manage_users))
         links.append(("⎋   تسجيل الخروج", self.logout))
@@ -142,11 +157,9 @@ class MainWindow(QMainWindow):
         self.bell = bell
         lay.addWidget(bell)
         name = self.user["full_name"]
-        badge = QLabel(name[:1] or "؟")
-        badge.setObjectName("UserBadge")
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setFixedSize(38, 38)
-        lay.addWidget(badge)
+        self.avatar = UserAvatar(name, user_photo_path(self.root, self.user), 38)
+        self.avatar.setToolTip("صورة المستخدم — من القائمة الجانبية يمكن تغييرها")
+        lay.addWidget(self.avatar)
         col = QVBoxLayout()
         col.setSpacing(0)
         col.addWidget(label(name, bold=True))
@@ -191,8 +204,31 @@ class MainWindow(QMainWindow):
     def change_password(self) -> None:
         change_password(self.auth, self.user, self)
 
+    def _refresh_avatar(self) -> None:
+        self.avatar.set_photo(user_photo_path(self.root, self.user))
+
+    def _on_users_changed(self) -> None:
+        """Keep the logged-in user's own details (including photo) in sync after admin edits."""
+        updated = next((u for u in self.auth.list_users() if u["username"] == self.user["username"]), None)
+        if updated:
+            self.user.update(updated)
+            self._refresh_avatar()
+
+    def change_photo(self) -> None:
+        try:
+            filename = choose_and_save_photo(self.root, self.user["username"], self)
+            if filename:
+                self.auth.set_photo(self.user["username"], filename)
+        except (ValueError, AuthError, DBError) as e:
+            QMessageBox.warning(self, "تنبيه", str(e))
+            return
+        if filename:
+            self.user["photo"] = filename
+            self._refresh_avatar()
+            self.show_toast("تم تحديث الصورة")
+
     def manage_users(self) -> None:
-        UsersDialog(self.auth, self.user, self).exec()
+        self.go(USERS_PAGE)
 
     def logout(self) -> None:
         self._logging_out = True

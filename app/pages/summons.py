@@ -3,6 +3,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from .. import sample
+from ..auth import ADMIN
 from ..sample import ar
 from ..ui import Card, Combo, DataTable, StatCard, btn, label, page_header, pill, two_line
 
@@ -42,9 +43,10 @@ def _status_pill(o, st) -> QWidget:
 
 
 class SummonsPage(QWidget):
-    def __init__(self, store):
+    def __init__(self, store, user=None):
         super().__init__()
-        self.store, self.tab = store, "available"
+        self.admin = (user or {}).get("role", "") == ADMIN
+        self.store, self.tab = store, "pending" if self.admin else "available"
         root = QVBoxLayout(self)
         root.setContentsMargins(40, 32, 40, 24)
         root.setSpacing(20)
@@ -80,6 +82,7 @@ class SummonsPage(QWidget):
             b.setObjectName("Tab")
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setVisible(not self.admin or key == "pending")
             b.clicked.connect(lambda _c=False, k=key: self.set_tab(k))
             tools.addWidget(b)
         self.rank = Combo()
@@ -125,6 +128,10 @@ class SummonsPage(QWidget):
         people = [o for o in people
                   if (not q or q in o["name"] or q in ar(o["mil_no"]) or q in str(o["mil_no"]))
                   and (rank == "جميع الرتب" or o["rank"] == rank)]
+        if self.tab == "pending":
+            # acknowledged (green) requests first, then by rank
+            return sorted(people, key=lambda o: (0 if st.pending[o["id"]].get("received") else 1,
+                                                 sample.rank_key(o["rank"])))
         return sorted(people, key=lambda o: sample.rank_key(o["rank"]))   # الرتبة: first → last
 
     def refresh(self):
@@ -153,17 +160,19 @@ class SummonsPage(QWidget):
         self.table.set_columns(PENDING_COLS if pending else (ALL_COLS if all_view else AVAILABLE_COLS))
 
         people = self._people()                                    # every match; the page itself scrolls
-        rows = []
+        rows, received_rows = [], set()
         for o in people:
             base = [two_line(o["name"], o["dept"]), o["rank"], ar(o["mil_no"]), o.get("phone", "")]
             if pending:
                 info = st.pending[o["id"]]
+                if info.get("received"):
+                    received_rows.add(len(rows))                  # green row, sorted to the top
                 rows.append(base + [_method_pill(info["method"]), info["date"], self._actions(o, True)])
             elif all_view:
                 rows.append(base + [_status_pill(o, st)])
             else:
                 rows.append(base + [st.last_summon.get(o["id"], "لا يوجد"), self._actions(o, False)])
-        self.table.set_rows(rows, "لا توجد نتائج مطابقة")
+        self.table.set_rows(rows, "لا توجد نتائج مطابقة", ongoing_rows=received_rows)
 
     def _actions(self, o, pending) -> QWidget:
         w = QWidget()
@@ -172,8 +181,21 @@ class SummonsPage(QWidget):
         h.setSpacing(8)
         oid = o["id"]
         if pending:
-            # الطلبات المعلّقة: only confirm attendance; no استدعاء شخصي / استدعاء هاتفي here.
-            h.addWidget(btn("✔", "ghost", lambda: self.store.mark_attended(oid), small=True, tip="تأكيد الحضور"))
+            info = self.store.pending[oid]
+            if self.admin:
+                # admin controls both steps: signal receipt, then complete with the checkmark.
+                if info.get("received"):
+                    h.addWidget(pill("تم الاستلام", "green", small=True), 0, Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    h.addWidget(btn("تم الاستلام", "outline", lambda: self.store.acknowledge_summon(oid), small=True,
+                                    tip="إعلام القائد بأن طلب الاستدعاء تم استلامه"))
+                h.addWidget(btn("✔", "ghost", lambda: self.store.mark_attended(oid), small=True,
+                                tip="إنهاء الطلب بعد الحضور"))
+            else:
+                # commander only sees the state — no action buttons in the pending tab.
+                received = info.get("received")
+                h.addWidget(pill("تم الاستلام" if received else "بانتظار الاستلام",
+                                 "green" if received else "orange", small=True), 0, Qt.AlignmentFlag.AlignVCenter)
         else:
             # الأسماء المتاحة: these buttons move this entry into الطلبات المعلّقة.
             h.addWidget(btn("استدعاء شخصي", "primary", lambda: self._summon(oid, "شخصياً"), small=True))

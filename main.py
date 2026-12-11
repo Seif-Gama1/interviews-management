@@ -1,11 +1,13 @@
-"""منظومة إدارة الوحدة — entry point.  Run:  python main.py"""
+# add available food in a note in تجهيز الغداء menu
+
+"""منظومة الاستدعاء والمقابلات — entry point.  Run:  python main.py"""
 import logging
 import sys
 import traceback
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QFont, QFontDatabase
+from PyQt6.QtGui import QFont, QFontDatabase, QIcon
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from app import config, seed
@@ -115,7 +117,8 @@ def main() -> int:
 
     windowed, prefill_user, argv = _dev_args(sys.argv)
     app = QApplication(argv)
-    app.setApplicationName("إدارة الوحدة")
+    app.setWindowIcon(QIcon(str(ROOT / "assets" / "logo.ico")))
+    app.setApplicationName("منظومة الاستدعاء والمقابلات")
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)   # genuine RTL everywhere
     app.setQuitOnLastWindowClosed(False)                     # the Controller decides when to quit
     load_fonts()

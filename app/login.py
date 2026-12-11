@@ -20,7 +20,7 @@ class LoginDialog(QDialog):
         self.user: dict | None = None
         self.setup_mode = not auth.has_users()           # may raise DBError -> caller handles
         self._fails, self._locked_until = 0, 0.0
-        self.setWindowTitle("تسجيل الدخول — منظومة إدارة الوحدة")
+        self.setWindowTitle("تسجيل الدخول — منظومة الاستدعاء والمقابلات")
         self.setFixedSize(880, 580 if self.setup_mode else 520)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
 
@@ -45,13 +45,10 @@ class LoginDialog(QDialog):
         v = QVBoxLayout(f)
         v.setContentsMargins(36, 36, 36, 36)
         v.addStretch()
-        icon = label("🛡")
-        icon.setStyleSheet("font-size: 72px;")
-        v.addWidget(icon)
-        title = label("منظومة إدارة الوحدة")
+        title = label("منظومة الاستدعاء والمقابلات")
         title.setStyleSheet("font-size: 28px; font-weight: 800;")
         v.addWidget(title)
-        v.addWidget(label("نظام الإدارة الداخلية — للشبكة المحلية فقط", "LoginBrandSub", wrap=True))
+        # v.addWidget(label("نظام الإدارة الداخلية — للشبكة المحلية فقط", "LoginBrandSub", wrap=True))
         v.addStretch()
         v.addWidget(label("الدخول مقصور على المصرّح لهم", "LoginBrandSub"))
         return f

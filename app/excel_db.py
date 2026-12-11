@@ -19,9 +19,9 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 SCHEMA: dict[str, list[str]] = {
-    "users":      ["username", "full_name", "role", "password_hash", "active", "created_at", "last_login"],
+    "users":      ["username", "full_name", "role", "password_hash", "active", "created_at", "last_login", "photo"],
     "officers":   ["id", "name", "rank", "mil_no", "dept", "duty", "present", "phone", "return_date"],
-    "summons":    ["officer_id", "last_summon", "pending_date", "pending_method"],
+    "summons":    ["officer_id", "last_summon", "pending_date", "pending_method", "pending_received"],
     "interviews": ["date", "time", "name", "rank", "reason", "status", "created_by"],
     "vehicles":   ["name", "driver", "officer", "dest", "fuel", "status", "updated_at"],
     "services":   ["name", "icon", "options", "multi"],

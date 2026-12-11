@@ -4,12 +4,13 @@ import datetime as dt
 import hashlib
 import hmac
 import secrets
+from pathlib import Path
 
 from .excel_db import ExcelDB
 
 ITERATIONS = 200_000
 ADMIN, USER, COMMANDER = "admin", "user", "commander"
-ROLE_LABEL = {ADMIN: "مسؤول النظام", USER: "مستخدم", COMMANDER: "commander"}
+ROLE_LABEL = {ADMIN: "مسؤول النظام", USER: "قائد", COMMANDER: "قائد"}
 
 
 def _norm_role(role: str) -> str:
@@ -71,7 +72,7 @@ class Auth:
         role = _s(r["role"]).lower()
         return {"username": _s(r["username"]).lower(), "full_name": _s(r["full_name"]) or _s(r["username"]),
                 "role": _norm_role(role), "active": _truthy(r["active"]),
-                "last_login": _s(r["last_login"])}
+                "last_login": _s(r["last_login"]), "photo": _s(r.get("photo"))}
 
     def has_users(self) -> bool:
         return any(_s(r["username"]) for r in self.db.read()["users"])
@@ -111,7 +112,7 @@ class Auth:
         return any(_s(r["username"]).lower() != username.lower() and _s(r["role"]).lower() == ADMIN and _truthy(r["active"])
                    for r in data["users"])
 
-    def create_user(self, username: str, full_name: str, role: str, password: str) -> dict:
+    def create_user(self, username: str, full_name: str, role: str, password: str, photo: str = "") -> dict:
         username, full_name = username.strip().lower(), full_name.strip()
         if len(username) < 3 or any(ch.isspace() for ch in username):
             raise AuthError("اسم المستخدم 3 أحرف على الأقل وبدون مسافات")
@@ -126,14 +127,22 @@ class Auth:
             data["users"].append({"username": username, "full_name": full_name,
                                   "role": _norm_role(role), "password_hash": hash_password(password),
                                   "active": True, "created_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
-                                  "last_login": ""})
+                                  "last_login": "", "photo": _s(photo)})
         self.db.update(fn)
-        return {"username": username, "full_name": full_name, "role": _norm_role(role), "active": True}
+        return {"username": username, "full_name": full_name, "role": _norm_role(role), "active": True,
+                "photo": _s(photo)}
 
     def set_password(self, username: str, new_password: str) -> None:
         if (err := validate_password(new_password)):
             raise AuthError(err)
         self.db.update(lambda d: self._find(d, username).__setitem__("password_hash", hash_password(new_password)))
+
+    def set_photo(self, username: str, filename: str) -> None:
+        """Store the photo filename for a user (empty string clears it)."""
+        filename = _s(filename)
+        if filename and Path(filename).name != filename:
+            raise AuthError("اسم ملف الصورة غير صالح")
+        self.db.update(lambda d: self._find(d, username).__setitem__("photo", filename))
 
     def change_password(self, username: str, old: str, new: str) -> None:
         if (err := validate_password(new)):

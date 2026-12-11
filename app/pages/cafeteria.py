@@ -11,10 +11,26 @@ from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QGridLayout, QHBo
 from ..auth import ADMIN
 from ..sample import ar, flatten_pools, parse_service_pools
 from ..store import ORDER_RECEIVED
-from ..ui import Card, ClickableCard, FormDialog, btn, clear_layout, label, page_header, pill
+from ..ui import Card, ClickableCard, Combo, FormDialog, btn, clear_layout, label, page_header, pill
 
 COLUMNS = 3
+# Food-specific emojis for the product picker (combo is editable, so a custom emoji still works).
+FOOD_EMOJIS = ["🍴", "🍵", "☕", "🥤", "🧃", "🥛", "🍽️", "🥗", "🍕", "🍔", "🌮", "🥪",
+               "🍜", "🍛", "🍝", "🍎", "🍌", "🍇", "🍉", "🍓", "🍑", "🍰", "🍮", "🍪"]
+
+# Explanation shown inside the add/edit product form — the Excel cell stores one string:
+# groups separated by «؛», options inside a group by «|» (the UI also accepts «،»).
+OPTIONS_HINT = ("اكتب الخيارات مفصولة بفاصلة (،) — مثال: سادة، بلبن. "
+                "وإذا كان المنتج أكثر من مجموعة (مثل الشاي: التحلية ونوع الحليب) "
+                "افصل المجموعات بفاصلة منقوطة (؛) — مثال: سادة، بلبن؛ سادة، مظبوط، زيادة. "
+                "الاختيار المتعدد يعمل عند وجود مجموعة واحدة فقط.")
 _POOL_NAMES = ["الأولى", "الثانية", "الثالثة", "الرابعة", "الخامسة"]
+
+
+def service_icon(svc):
+    if svc["name"] == "شاي" and svc["icon"] == "🍵":
+        return "☕"
+    return svc["icon"]
 
 
 class ServiceDialog(QDialog):
@@ -27,7 +43,7 @@ class ServiceDialog(QDialog):
         v = QVBoxLayout(self)
         v.setContentsMargins(28, 24, 28, 24)
         v.setSpacing(16)
-        v.addWidget(label(f"{svc['icon']}  {svc['name']}", "DialogTitle"))
+        v.addWidget(label(f"{service_icon(svc)}  {svc['name']}", "DialogTitle"))
         v.addWidget(label("اختر الأصناف المطلوبة" if svc["multi"] else "اختر نوع الطلب", "Muted"))
 
         # Each product can have several pools; the customer picks exactly one option per pool.
@@ -102,9 +118,8 @@ class CafeteriaPage(QWidget):
         root.setSpacing(20)
         subtitle = ("المنتجات المطلوبة والطلبات الواردة — إدارة المنتجات." if self.admin
                     else "اختر الخدمة المطلوبة لإرسال الطلب.")
-        # إضافة خدمة only for admin (مسؤول النظام); commander can't add products
-        root.addWidget(page_header("الكافيتيريا", subtitle,
-                                   btn("＋  إضافة خدمة", "outline", self.add_service) if self.admin else None))
+        # Adding products lives in the products card below; the old header button was a duplicate.
+        root.addWidget(page_header("الكافيتيريا", subtitle))
         self.grid_host = QWidget()                              # wrap grid so it can be hidden for admin
         self.grid = QGridLayout(self.grid_host)
         self.grid.setSpacing(24)
@@ -173,7 +188,7 @@ class CafeteriaPage(QWidget):
         card.setMinimumHeight(190)
         v = QVBoxLayout(card)
         v.setSpacing(6)
-        icon = label(svc["icon"], "ServiceIcon")
+        icon = label(service_icon(svc), "ServiceIcon")
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         name = label(svc["name"], "ServiceName")
         name.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -207,7 +222,7 @@ class CafeteriaPage(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         pools = svc.get("pools") or [svc["options"]]
         opts = "  |  ".join("، ".join(pool) for pool in pools)
-        h.addWidget(label(f"{svc['icon']}  {svc['name']}  —  {opts}" + ("  (متعدد)" if svc["multi"] else "")))
+        h.addWidget(label(f"{service_icon(svc)}  {svc['name']}  —  {opts}" + ("  (متعدد)" if svc["multi"] else "")))
         h.addStretch()
         h.addWidget(btn("تعديل", "outline", lambda svc=svc: self.edit_service(svc), small=True))
         return row
@@ -219,32 +234,38 @@ class CafeteriaPage(QWidget):
         if d.exec() == QDialog.DialogCode.Accepted:
             self.store.add_order(svc, d.options(), d.qty)
 
-    def add_service(self):
-        d = FormDialog("إضافة خدمة", self)
-        name, icon, pools = QLineEdit(), QLineEdit("🍴"), QLineEdit("سادة، بلبن")
-        pools.setPlaceholderText("كل مجموعة مفصولة بـ ؛ والخيارات بفاصلة — مثال: سادة، بلبن؛ سادة، مظبوط، زيادة")
-        for lab, w in (("اسم الخدمة", name), ("الأيقونة (إيموجي)", icon), ("المجموعات", pools)):
+    def _service_form(self, svc=None):
+        """Shared add/edit form matching the four Excel columns: name, icon, options, multi."""
+        d = FormDialog("تعديل منتج" if svc else "إضافة منتج", self)
+        name = QLineEdit(svc["name"] if svc else "")
+        icon = Combo()
+        icon.setEditable(True)                              # pick a food emoji, or type/paste a custom one
+        icon.addItems(FOOD_EMOJIS)
+        icon.setCurrentText(service_icon(svc) if svc else "🍴")
+        options = QLineEdit("؛ ".join("، ".join(p) for p in (svc.get("pools") or [svc["options"]])) if svc else "")
+        options.setPlaceholderText("مثال: سادة، بلبن")
+        multi = QCheckBox("السماح باختيار أكثر من صنف (متعدد)")
+        multi.setChecked(bool(svc["multi"]) if svc else False)
+        hint = label(OPTIONS_HINT, "Small", wrap=True)
+        for lab, w in (("اسم المنتج", name), ("الأيقونة", icon), ("الخيارات", options), ("", multi), ("", hint)):
             d.form.addRow(lab, w)
+        return d, name, icon, options, multi
+
+    def add_service(self):
+        d, name, icon, options, multi = self._service_form()
         if d.exec() != QDialog.DialogCode.Accepted or not name.text().strip():
             return
-        groups = parse_service_pools(pools.text())
-        self.store.add_service({"name": name.text().strip(), "icon": icon.text().strip() or "🍴",
-                                "options": flatten_pools(groups), "pools": groups, "multi": False})
+        groups = parse_service_pools(options.text())
+        self.store.add_service({"name": name.text().strip(), "icon": icon.currentText().strip() or "🍴",
+                                "options": flatten_pools(groups), "pools": groups, "multi": multi.isChecked()})
 
     def edit_service(self, svc):
-        """Admin: edit an existing product — name / icon / option pools / multi."""
-        d = FormDialog("تعديل خدمة", self)
-        name = QLineEdit(svc["name"])
-        icon = QLineEdit(svc["icon"])
-        pools = QLineEdit("؛ ".join("، ".join(p) for p in (svc.get("pools") or [svc["options"]])))
-        pools.setPlaceholderText("كل مجموعة مفصولة بـ ؛ والخيارات بفاصلة — مثال: سادة، بلبن؛ سادة، مظبوط، زيادة")
-        multi = QCheckBox("اختيار أكثر من صنف (multi)")
-        multi.setChecked(bool(svc["multi"]))
-        for lab, w in (("اسم الخدمة", name), ("الأيقونة (إيموجي)", icon), ("المجموعات", pools), ("", multi)):
-            d.form.addRow(lab, w)
+        """Admin: edit an existing product — name / icon / options / multi."""
+        d, name, icon, options, multi = self._service_form(svc)
         if d.exec() != QDialog.DialogCode.Accepted or not name.text().strip():
             return
-        groups = parse_service_pools(pools.text())
-        self.store.edit_service(svc["name"], {"name": name.text().strip(), "icon": icon.text().strip() or "🍴",
+        groups = parse_service_pools(options.text())
+        self.store.edit_service(svc["name"], {"name": name.text().strip(),
+                                              "icon": icon.currentText().strip() or "🍴",
                                               "options": flatten_pools(groups), "pools": groups,
                                               "multi": multi.isChecked()})

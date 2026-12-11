@@ -528,6 +528,46 @@ class Avatar(QWidget):
         p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, initials)
 
 
+class UserAvatar(QWidget):
+    """Small circular profile picture for the header; falls back to an initial on a navy tile."""
+
+    def __init__(self, name: str, photo_path=None, size: int = 38, parent=None):
+        super().__init__(parent)
+        self.name = name or "؟"
+        self.setFixedSize(size, size)
+        self.set_photo(photo_path)
+
+    def set_photo(self, photo_path=None) -> None:
+        pix = QPixmap(str(photo_path)) if photo_path else QPixmap()
+        if not pix.isNull():
+            pix = pix.scaled(self.width() * 2, self.height() * 2,
+                             Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                             Qt.TransformationMode.SmoothTransformation)
+        self.pix = None if pix.isNull() else pix
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        path = QPainterPath()
+        path.addEllipse(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1))
+        p.setClipPath(path)
+        if self.pix:
+            p.drawPixmap((self.width() - self.pix.width()) // 2,
+                         (self.height() - self.pix.height()) // 2, self.pix)
+            return
+        g = QLinearGradient(0, 0, 0, self.height())
+        g.setColorAt(0, QColor(C["navy_soft"]))
+        g.setColorAt(1, QColor(C["navy"]))
+        p.fillRect(self.rect(), g)
+        p.setPen(QColor("white"))
+        f = p.font()
+        f.setBold(True)
+        f.setPixelSize(max(12, self.height() // 2))
+        p.setFont(f)
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.name[:1] or "؟")
+
+
 class FormDialog(QDialog):
     """Title + QFormLayout + تأكيد / إلغاء. Add rows with self.form.addRow(label, widget)."""
 

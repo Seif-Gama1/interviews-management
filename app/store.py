@@ -163,7 +163,8 @@ class Store(QObject):
                 self.last_summon[oid], self._last_iso[oid] = ar_date(d), d.isoformat()
             if (d := _date(r["pending_date"])):
                 self.pending[oid] = {"date": ar_date(d), "method": _s(r["pending_method"]) or "شخصياً",
-                                     "iso": d.isoformat()}
+                                     "iso": d.isoformat(),
+                                     "received": _bool(r["pending_received"], default=False)}
 
         self.interviews = []
         for r in data["interviews"]:
@@ -211,7 +212,8 @@ class Store(QObject):
         today = dt.date.today().isoformat()
         summons = [{"officer_id": o["id"], "last_summon": self._last_iso.get(o["id"], ""),
                     "pending_date": self.pending[o["id"]]["iso"] if o["id"] in self.pending else "",
-                    "pending_method": self.pending[o["id"]]["method"] if o["id"] in self.pending else ""}
+                    "pending_method": self.pending[o["id"]]["method"] if o["id"] in self.pending else "",
+                    "pending_received": self.pending[o["id"]].get("received", False) if o["id"] in self.pending else False}
                    for o in self.officers if o["id"] in self.pending or o["id"] in self._last_iso]
         return {
             "officers": [dict(o) for o in self.officers],
@@ -340,7 +342,8 @@ class Store(QObject):
             if o is None:
                 return False
             today = dt.date.today()
-            self.pending[oid] = {"date": ar_date(today), "method": method, "iso": today.isoformat()}
+            self.pending[oid] = {"date": ar_date(today), "method": method, "iso": today.isoformat(),
+                                 "received": False}
             self.last_summon[oid], self._last_iso[oid] = ar_date(today), today.isoformat()
             res["name"] = o["name"]
         self._commit(m, lambda: f"تم استدعاء {res['name']} {method}")
@@ -353,8 +356,22 @@ class Store(QObject):
             if o is None or oid not in self.pending:
                 return False
             self.pending[oid]["method"] = method
+            self.pending[oid]["received"] = False       # a new call needs a fresh acknowledgement
             res["name"] = o["name"]
         self._commit(m, lambda: f"تمت إعادة استدعاء {res['name']} {method}")
+
+    def acknowledge_summon(self, oid: int) -> None:
+        """Admin signals to the commander that the request was received (awaiting completion)."""
+        res = {}
+
+        def m():
+            info = self.pending.get(oid)
+            o = self._find(oid)
+            if info is None or o is None or info.get("received"):
+                return False
+            info["received"] = True
+            res["name"] = o["name"]
+        self._commit(m, lambda: f"تم استلام طلب استدعاء {res['name']}")
 
     def mark_attended(self, oid: int) -> None:
         res = {}
