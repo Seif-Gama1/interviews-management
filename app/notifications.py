@@ -17,8 +17,8 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabel,
 
 from .auth import ADMIN
 from .sample import ar
-from .speech import SPEECH_AFTER_CHIME_MS, SpeechService
-from .store import ORDER_NEW, ORDER_RECEIVED, PENDING_INTERVIEW
+from .speech import SPEECH_AFTER_CHIME_MS, OfficerVoicePlayer
+from .store import ONGOING_INTERVIEW, ORDER_NEW, ORDER_RECEIVED, PENDING_INTERVIEW
 from .ui import btn, clear_layout, label
 
 REPEAT_SECONDS = 5 * 60          # commander: the reminder repeats after five minutes without action
@@ -67,6 +67,20 @@ def pending_items(store, role: str) -> list[dict]:
                 "page": 0,
                 "tone": "#178264" if received else "#B7751B",
             })
+
+        # An ongoing interview has been accepted by the commander. Keep it visible to the admin
+        # until the interview is completed, and use its own chime when it first arrives.
+        for r in store.interviews:
+            if r.get("status") != ONGOING_INTERVIEW:
+                continue
+            name, rank = str(r.get("name") or "").strip(), str(r.get("rank") or "").strip()
+            items.append({
+                "source": f"interview-accepted|{name}|{rank}|{r.get('date_iso', '')}",
+                "text": f"تم قبول المقابلة وبدأت: {rank} {name}",
+                "page": 1,
+                "tone": "#12304A",
+                "sound": "interview_accepted",
+            })
     else:
         # Commander: interviews scheduled by the admin wait for the commander to accept them.
         for r in store.interviews:
@@ -81,13 +95,44 @@ def pending_items(store, role: str) -> list[dict]:
             spoken_rank = " ".join(
                 part if part.startswith("ال") else f"ال{part}" for part in rank.split())
             spoken_label = " ".join(part for part in (spoken_rank, spoken_name) if part)
-            items.append({
+            item = {
                 "source": (f"interview|{name}|{rank}|"
                            f"{r.get('date_iso', '')}"),
                 "text": (f"مقابلة بانتظار تأكيدك: {rank} {name}{suffix}"),
                 "speech_text": f"{spoken_label} يريد المقابلة",
                 "page": 1,
                 "tone": "#B7751B",
+            }
+            matches = [o for o in store.officers
+                       if o["name"] == name and o["rank"] == rank]
+            if len(matches) == 1:
+                item["officer_id"] = matches[0]["id"]
+            items.append(item)
+
+        # These acknowledgments are changes made by the admin and are relevant to the commander.
+        for o in store.orders:
+            if o.get("status") != ORDER_RECEIVED:
+                continue
+            order_key = f"{o.get('by', '')}|{o.get('iso', '')}|{o.get('text', '')}"
+            items.append({
+                "source": f"order-received|{order_key}",
+                "text": f"تم استلام طلب الكافيتيريا: {o.get('text', '')}",
+                "page": 3,
+                "tone": "#178264",
+                "sound": "interview_accepted",
+            })
+
+        for oid, info in store.pending.items():
+            if not info.get("received"):
+                continue
+            o = store._find(oid)
+            if o is None:
+                continue
+            items.append({
+                "source": f"summon-received|{oid}|{info.get('iso', '')}",
+                "text": f"تم استلام طلب الاستدعاء: {o['rank']} {o['name']}",
+                "page": 0,
+                "tone": "#178264",
             })
 
     # A duplicate sheet row should not produce a duplicate popup line.
@@ -105,25 +150,29 @@ class NotificationSound:
 
     def __init__(self, root: Path):
         self.path = self._prepare(root)
+        self.interview_accepted_path = self._prepare(root, interview_accepted=True)
 
     @classmethod
-    def _prepare(cls, root: Path) -> Path | None:
-        candidates = [Path(root) / "assets" / "notify.wav",
-                      Path(tempfile.gettempdir()) / "unit_dashboard_notify.wav"]
+    def _prepare(cls, root: Path, interview_accepted: bool = False) -> Path | None:
+        filename = "interview_accepted.wav" if interview_accepted else "notify.wav"
+        temp_filename = f"unit_dashboard_{filename}"
+        candidates = [Path(root) / "assets" / filename,
+                      Path(tempfile.gettempdir()) / temp_filename]
         for path in candidates:
             try:
                 if not path.exists():
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    cls._write_chime(path)
+                    cls._write_chime(path, interview_accepted)
                 return path
             except OSError:
                 continue
         return None
 
     @staticmethod
-    def _write_chime(path: Path) -> None:
+    def _write_chime(path: Path, interview_accepted: bool = False) -> None:
         rate = 44_100
-        notes = [(784.0, 0.16), (1046.5, 0.16), (1318.5, 0.30)]
+        notes = ([(523.25, 0.14), (659.25, 0.14), (880.0, 0.28)] if interview_accepted
+                 else [(784.0, 0.16), (1046.5, 0.16), (1318.5, 0.30)])
         frames = bytearray()
         for freq, duration in notes:
             count = int(rate * duration)
@@ -142,10 +191,17 @@ class NotificationSound:
             w.writeframes(bytes(frames))
 
     def play(self) -> None:
-        if self.path and sys.platform == "win32":
+        self._play(self.path)
+
+    def play_interview_accepted(self) -> None:
+        self._play(self.interview_accepted_path)
+
+    @staticmethod
+    def _play(path: Path | None) -> None:
+        if path and sys.platform == "win32":
             try:
                 import winsound
-                winsound.PlaySound(str(self.path), winsound.SND_FILENAME | winsound.SND_ASYNC
+                winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC
                                    | winsound.SND_NODEFAULT)
                 return
             except Exception:
@@ -191,6 +247,9 @@ class NotificationPopup(QDialog):
         self.list_box.setSpacing(8)
         self.scroll.setWidget(self.host)
         v.addWidget(self.scroll)
+        self._layout_timer = QTimer(self)
+        self._layout_timer.setSingleShot(True)
+        self._layout_timer.timeout.connect(self._resize_to_content)
 
         foot = QHBoxLayout()
         foot.addWidget(label("يمكنك إغلاق النافذة، وسيعود التنبيه تلقائياً.", "Small"))
@@ -222,8 +281,11 @@ class NotificationPopup(QDialog):
 
         # Grow with the number of notifications instead of forcing the user to resize the window.
         # Cap at the screen height so a large backlog still stays usable via the scroll area.
-        self.host.adjustSize()
-        content_h = self.host.sizeHint().height()
+        self._layout_timer.start(0)
+
+    def _resize_to_content(self) -> None:
+        content_h = max(80, self.list_box.sizeHint().height())
+        self.host.setMinimumHeight(content_h)
         screen = QApplication.primaryScreen()
         available_h = screen.availableGeometry().height() if screen is not None else 800
         max_content_h = max(160, available_h - 220)   # room for title, header, footer and window chrome
@@ -261,7 +323,14 @@ class NotificationManager(QObject):
         self.repeat_seconds = ADMIN_REPEAT_SECONDS if self.role == ADMIN else REPEAT_SECONDS
         self.popup = NotificationPopup(window)
         self.sound = NotificationSound(Path(root))
-        self.speech = SpeechService(Path(root), self) if self.role != ADMIN else None
+        self.officer_voice = OfficerVoicePlayer(Path(root), self) if self.role != ADMIN else None
+        self._pending_voice_ids: list[int] = []
+        self._voice_timer = QTimer(self, singleShot=True, interval=SPEECH_AFTER_CHIME_MS)
+        self._voice_timer.timeout.connect(self._play_officer_voices)
+        # TEMPORARILY DISABLED: Piper/AI speech synthesis. Keep this as None until the
+        # model feature is re-enabled; notification chimes and popup UI remain active.
+        # self.speech = SpeechService(Path(root), self) if self.role != ADMIN else None
+        self.speech = None
         self._last_sources: tuple[str, ...] = ()
         self._last_alert = 0.0
 
@@ -279,8 +348,11 @@ class NotificationManager(QObject):
     def stop(self) -> None:
         self._timer.stop()
         self._start.stop()
+        self._voice_timer.stop()
         self.popup.close()
         self.popup.deleteLater()
+        if self.officer_voice is not None:
+            self.officer_voice.stop()
         if self.speech is not None:
             self.speech.stop()
 
@@ -316,12 +388,16 @@ class NotificationManager(QObject):
             self.popup.show()
             self.popup.raise_()
             self.popup.activateWindow()
-            self.sound.play()
-            if arrived:
-                announced = [item for item in items
-                             if item.get("speech_text") and item["source"] in new_sources]
-                if announced:
-                    QTimer.singleShot(SPEECH_AFTER_CHIME_MS, lambda: self._announce(announced))
+            new_items = [item for item in items if item["source"] in new_sources]
+            if any(item.get("sound") == "interview_accepted" for item in new_items):
+                self.sound.play_interview_accepted()
+            else:
+                self.sound.play()
+            if self.officer_voice is not None:
+                self._pending_voice_ids.extend(
+                    item["officer_id"] for item in new_items if "officer_id" in item)
+                if self._pending_voice_ids:
+                    self._voice_timer.start()
             self._last_alert = now
         elif self.popup.isVisible():
             self.popup.set_items(items)
@@ -337,6 +413,13 @@ class NotificationManager(QObject):
         self.popup.raise_()
         self.popup.activateWindow()
 
-    def _announce(self, items) -> None:
-        if self.speech is not None:
-            self.speech.announce(item["speech_text"] for item in items if item.get("speech_text"))
+    def _play_officer_voices(self) -> None:
+        officer_ids, self._pending_voice_ids = self._pending_voice_ids, []
+        if self.officer_voice is not None:
+            self.officer_voice.play_for_officers(officer_ids)
+
+    # TEMPORARILY DISABLED: AI speech announcement handler.
+    # def _announce(self, items) -> None:
+    #     if self.speech is not None:
+    #         self.speech.announce(
+    #             item["speech_text"] for item in items if item.get("speech_text"))

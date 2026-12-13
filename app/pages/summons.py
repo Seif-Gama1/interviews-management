@@ -104,9 +104,6 @@ class SummonsPage(QWidget):
         root.addWidget(card)
         root.addStretch()
 
-        store.changed.connect(self.refresh)
-        self.refresh()
-
     # ---- state ---------------------------------------------------------
     def set_tab(self, key):
         self.tab = key
@@ -199,7 +196,7 @@ class SummonsPage(QWidget):
         else:
             # الأسماء المتاحة: these buttons move this entry into الطلبات المعلّقة.
             h.addWidget(btn("استدعاء شخصي", "primary", lambda: self._summon(oid, "شخصياً"), small=True))
-            h.addWidget(btn("استدعاء هاتفي", "gray", lambda: self._summon(oid, "هاتفياً"), small=True))
+            h.addWidget(btn("استدعاء هاتفي", "phone", lambda: self._summon(oid, "هاتفياً"), small=True))
         h.addStretch()
         return w
 

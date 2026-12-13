@@ -1,7 +1,16 @@
 # add available food in a note in تجهيز الغداء menu
 
+# python -m PyInstaller --onedir --windowed --name interviews --icon assets/logo.ico --contents-directory . --collect-all piper_tts --collect-all piper --add-data "assets:assets" 
+# --add-data "data/unit_data.xlsx:data" --add-data "config.json:." --add-data "ar_JO-*.onnx*:." main.py
+
+# new v1
+# python -m PyInstaller --onedir --windowed --name interviews --icon assets/logo.ico --contents-directory . --collect-all piper_tts --collect-all piper --add-data "assets;assets" --add-data "data/unit_data.xlsx;data" --add-data "config.json;." --add-data "ar_JO-clartts-medium.onnx;." --add-data "ar_JO-clartts-medium.onnx.json;." main.py
+
+# new v2
+# python -m PyInstaller --onedir --windowed --name interviews --icon assets/logo.ico --contents-directory . --collect-all piper_tts --collect-all piper --add-data "assets;assets" --add-data "data/unit_data.xlsx;data" --add-data "config.json;." --add-data "ar_JO-clartts-medium.onnx;." --add-data "ar_JO-clartts-medium.onnx.json;." main.py
 """منظومة الاستدعاء والمقابلات — entry point.  Run:  python main.py"""
 import logging
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -18,7 +27,8 @@ from app.shell import MainWindow
 from app.store import Store
 from app.ui import build_qss
 
-ROOT = Path(__file__).parent
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) \
+    else Path(__file__).resolve().parent
 log = logging.getLogger("unit_dashboard")
 
 
@@ -100,11 +110,17 @@ def _dev_args(argv: list[str]) -> tuple[bool, str, list[str]]:
 
 
 def main() -> int:
+    log_dir = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "InterviewsManagement"
     try:
-        logging.basicConfig(filename=ROOT / "app.log", level=logging.INFO,
+        log_dir.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(filename=log_dir / "app.log", level=logging.INFO,
                             format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
     except OSError:
-        pass
+        try:
+            logging.basicConfig(filename=ROOT / "app.log", level=logging.INFO,
+                                format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
+        except OSError:
+            print("Unable to create the application log file.", file=sys.stderr)
 
     def excepthook(exc_type, exc, tb):                  # never let a bug silently kill the app
         log.error("unhandled", exc_info=(exc_type, exc, tb))

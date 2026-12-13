@@ -16,14 +16,22 @@ can also change their own photo from the `🖼 تغيير الصورة` sidebar 
 the user's initial.
 
 ## Interview voice alerts
-On commander PCs, pending interview alerts are spoken using the local Piper Arabic male voice at 1.2× speed, using
-the person's rank and first two name parts. Install the project dependencies, then download `ar_JO-clartts-medium`
+On commander PCs, pending interview alerts are spoken using the local Piper Arabic male voice at normal speed, using
+the person's rank and first two name parts. Install the project dependencies, then download `ar_JO-kareem-medium`
 from the project root:
 
-    python -m piper_tts.download_voices ar_JO-clartts-medium
+    python -m piper_tts.download_voices ar_JO-kareem-medium
 
 The downloaded model is kept out of version control. Speech is generated and played locally; names are not sent to
-an external service. The speech service uses a replaceable backend interface in `app/speech.py` for future TTS changes.
+an external service. Windows playback uses the native audio API; other platforms use Qt Multimedia. The speech
+service uses a replaceable backend interface in `app/speech.py` for future TTS changes. For deployed builds,
+`ar_JO-kareem-medium.onnx` must be included beside `interviews.exe`; application logs are written to
+`%LOCALAPPDATA%\InterviewsManagement\app.log`.
+
+Optional recorded officer voices can be placed in `assets/voice/officers/` as `<officer id>.wav` or
+`<officer id>.mp3`. The officer ID is in the `officers` sheet. When a new interview request reaches a commander,
+the matching recording plays after the notification chime; if no recording is present, the notification continues
+normally.
 
 ## Excel database
 Everything lives in one workbook, one sheet per table (`officers`, `summons`, `interviews`, `vehicles`, `services`,

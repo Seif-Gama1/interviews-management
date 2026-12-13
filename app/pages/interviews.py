@@ -24,7 +24,7 @@ ONGOING_STATUS = ONGOING_INTERVIEW                            # "ongoing"
 STATUS_LABEL = {PENDING_STATUS: "معلّقة", ONGOING_STATUS: "جارية"}   # translated for display/filter
 ALL_STATUSES = "جميع الحالات"
 COMPLETE_COL = ("تم المقابلة", 12)                            # admin action column
-PENDING_COL = ("استدعاء مقابلة", 13)                        # extra column to move to pending
+PENDING_COL = ("طلب استدعاء", 13)                        # extra column to move to pending
 
 VIEW_OFFICE = "مكتب المتابعة"
 VIEW_COMMANDER = "commander"
@@ -44,6 +44,7 @@ class InterviewsPage(QWidget):
         self.user = user
         self.commander = is_commander(user)                 # which preview, based on who logged in
         self.admin_tab = TAB_AVAILABLE                      # admin: all available officers vs officers set to be interviewed
+        self._interview_statuses = self._status_snapshot()
         root = QVBoxLayout(self)
         root.setContentsMargins(40, 32, 40, 24)
         root.setSpacing(20)
@@ -99,14 +100,12 @@ class InterviewsPage(QWidget):
         cv.addWidget(self.table)
         root.addWidget(card)
         root.addStretch()
-        store.changed.connect(self.refresh)
         if self.commander:
             # commander sees called people; can filter pending/ongoing (translated); nothing completed
             self.status.blockSignals(True)
             self.status.setCurrentText(ALL_STATUSES)         # show pending + ongoing; removed only when admin completes
             self.status.blockSignals(False)
         self._apply_columns()
-        self.refresh()
 
     @property
     def view(self) -> str:
@@ -130,6 +129,16 @@ class InterviewsPage(QWidget):
 
     def refresh(self, *_):
         st = self.store
+        current_statuses = self._status_snapshot()
+        status_changed = any(
+            self._interview_statuses.get(key) != status
+            for key, status in current_statuses.items()
+        )
+        self._interview_statuses = current_statuses
+        if not self.commander and self.admin_tab == TAB_AVAILABLE and status_changed:
+            self.admin_tab = TAB_INTERVIEWED
+            self._apply_columns()
+
         q, rank, status = self.search.text().strip(), self.rank.currentText(), self.status.currentData()
         # admin button checks
         self.tab_avail.setChecked(self.admin_tab == TAB_AVAILABLE)
@@ -179,6 +188,12 @@ class InterviewsPage(QWidget):
                              for r in recs],
                             "لا توجد مقابلات مطابقة",
                             ongoing_rows={i for i, r in enumerate(recs) if r["status"] == ONGOING_STATUS})
+
+    def _status_snapshot(self) -> dict[tuple[str, ...], str]:
+        return {
+            (r["name"], r["rank"], r.get("date_iso", ""), r.get("time24", ""), r["reason"]): r["status"]
+            for r in self.store.interviews
+        }
 
     def _admin_actions(self, r) -> list:
         """Actions for مستدعون للمقابلة.

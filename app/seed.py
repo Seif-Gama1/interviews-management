@@ -45,5 +45,7 @@ def build() -> dict[str, list[dict]]:
                       "options": sample.encode_service_pools(s.get("pools"), s["options"]),
                       "multi": s["multi"]} for s in sample.make_services()],
         "orders": [],
-        "meta": [{"key": "attended_date", "value": today.isoformat()}, {"key": "attended_count", "value": 14}],
+        "meta": [{"key": "attended_date", "value": today.isoformat()},
+                 {"key": "attended_count", "value": 14},
+                 {"key": "lunch_note", "value": ""}],
     }

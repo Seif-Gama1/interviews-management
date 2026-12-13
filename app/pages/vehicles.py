@@ -116,8 +116,14 @@ class VehicleArt(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.animate)
 
+    def showEvent(self, event):
+        super().showEvent(event)
         if self.moving:
             self.timer.start(33)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.timer.stop()
 
     def _load_asset(self, filename: str) -> QPixmap:
         if self.art_dir is None:
@@ -354,9 +360,6 @@ class VehiclesPage(QWidget):
         self.grid.setColumnStretch(1, 1)
 
         root.addLayout(self.grid, 1)
-
-        store.changed.connect(self.refresh)
-        self.refresh()
 
     def refresh(self):
         clear_layout(self.grid)

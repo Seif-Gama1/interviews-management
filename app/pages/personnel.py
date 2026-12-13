@@ -42,8 +42,6 @@ class PersonnelPage(QWidget):
             self.grid.setColumnStretch(c, 1)
         root.addLayout(self.grid)
         root.addStretch()
-        store.changed.connect(self.refresh)
-        self.refresh()
 
     def refresh(self, *_):
         vbar = self._vertical_bar()
@@ -92,10 +90,10 @@ class PersonnelPage(QWidget):
         if self.admin:
             # مسؤول النظام: toggle officer present / on-campus state from inside the app
             if o["present"]:
-                row.addWidget(btn("تعيين غير موجود", "primary",
+                row.addWidget(btn("تسجيل خروج", "primary",
                                   lambda o=o: self._mark_away(o), small=True, tip="تحديث حالة التواجد"))
             else:
-                row.addWidget(btn("تعيين موجود", "primary",
+                row.addWidget(btn("تسجيل دخول", "primary",
                                   lambda o=o: self.store.set_present(o["id"], True), small=True, tip="تحديث حالة التواجد"))
         v.addLayout(row)
         return card
@@ -104,7 +102,7 @@ class PersonnelPage(QWidget):
         """Admin marks an officer غير موجود; capture a return date."""
         from PyQt6.QtWidgets import QDateEdit, QDialog, QFormLayout, QPushButton as _QPushButton
         from PyQt6.QtCore import QDate
-        d = QDialog(self); d.setWindowTitle("تعيين غير موجود"); d.setModal(True); d.setMinimumWidth(360)
+        d = QDialog(self); d.setWindowTitle("تسجيل خروج"); d.setModal(True); d.setMinimumWidth(360)
         form = QFormLayout(d)
         rd = QDateEdit(QDate.currentDate()); rd.setCalendarPopup(True)
         existing = o.get("return_date") or ""

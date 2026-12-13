@@ -6,7 +6,7 @@ add new products, and edit existing ones. non-admin: ordering menu."""
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLineEdit, QPushButton,
-                             QVBoxLayout, QWidget)
+                             QTextEdit, QVBoxLayout, QWidget)
 
 from ..auth import ADMIN
 from ..sample import ar, flatten_pools, parse_service_pools
@@ -120,6 +120,21 @@ class CafeteriaPage(QWidget):
                     else "اختر الخدمة المطلوبة لإرسال الطلب.")
         # Adding products lives in the products card below; the old header button was a duplicate.
         root.addWidget(page_header("الكافيتيريا", subtitle))
+
+        self.lunch_card = Card()
+        lv = QVBoxLayout(self.lunch_card)
+        lv.setContentsMargins(24, 18, 24, 18)
+        lv.setSpacing(10)
+        lunch_head = QHBoxLayout()
+        lunch_head.addWidget(label("وجبة الغداء", "CardTitle"))
+        lunch_head.addStretch()
+        if self.admin:
+            lunch_head.addWidget(btn("تعديل", "outline", self.edit_lunch_note, small=True))
+        lv.addLayout(lunch_head)
+        self.lunch_box = QVBoxLayout()
+        lv.addLayout(self.lunch_box)
+        root.addWidget(self.lunch_card)
+
         self.grid_host = QWidget()                              # wrap grid so it can be hidden for admin
         self.grid = QGridLayout(self.grid_host)
         self.grid.setSpacing(24)
@@ -152,11 +167,15 @@ class CafeteriaPage(QWidget):
         root.addWidget(self.products_card)
 
         root.addStretch()
-        store.changed.connect(self.refresh)
-        self.refresh()
 
     def refresh(self):
         st = self.store
+
+        clear_layout(self.lunch_box)
+        note = st.lunch_note.strip() if st.lunch_note else ""
+        text = note or "سيتم تحديث محتوايات الوجبة فور وصولها"
+        self.lunch_box.addWidget(label(text, "Muted" if not note else "RowName", wrap=True))
+
         clear_layout(self.grid)
 
         if self.admin:
@@ -226,6 +245,16 @@ class CafeteriaPage(QWidget):
         h.addStretch()
         h.addWidget(btn("تعديل", "outline", lambda svc=svc: self.edit_service(svc), small=True))
         return row
+
+    def edit_lunch_note(self):
+        d = FormDialog("تعديل وجبة الغداء", self, min_width=560)
+        note = QTextEdit(d)
+        note.setPlainText(self.store.lunch_note)
+        note.setPlaceholderText("اكتب محتويات وجبة الغداء")
+        note.setMinimumHeight(150)
+        d.form.addRow("محتويات الوجبة", note)
+        if d.exec() == QDialog.DialogCode.Accepted:
+            self.store.set_lunch_note(note.toPlainText())
 
     def order(self, svc):
         if self.admin:                                        # admin can't order

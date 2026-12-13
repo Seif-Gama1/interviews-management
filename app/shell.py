@@ -67,6 +67,8 @@ class MainWindow(QMainWindow):
             sa.setFrameShape(QFrame.Shape.NoFrame)
             sa.setWidget(p)
             self.stack.addWidget(sa)
+        self.stack.currentChanged.connect(self._refresh_page)
+        self.store.changed.connect(self._refresh_current_page)
         main.addWidget(self.stack, 1)
         outer.addLayout(main, 1)
 
@@ -83,6 +85,7 @@ class MainWindow(QMainWindow):
         self.lan = LanSync(self.store, parent=self)
         self.lan.start()
         self.go(0)
+        self._refresh_page(self.stack.currentIndex())
 
     def _request_close(self) -> None:
         self.close()                                            # closeEvent -> store.stop + closed.emit
@@ -172,6 +175,18 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(i)
         self.nav_group.button(i).setChecked(True)
         self.crumb.setText(f"الإدارة الداخلية  /  {NAV[i][2]}")
+
+    def _refresh_current_page(self, *_):
+        self._refresh_page(self.stack.currentIndex())
+
+    def _refresh_page(self, index: int) -> None:
+        if index < 0:
+            return
+        host = self.stack.widget(index)
+        page = host.widget() if isinstance(host, QScrollArea) else host
+        refresh = getattr(page, "refresh", None)
+        if refresh is not None:
+            refresh()
 
     def open_notification(self, page: int) -> None:
         """Go to the page that contains a pending action and show its relevant tab."""

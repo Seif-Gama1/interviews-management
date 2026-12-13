@@ -1,4 +1,5 @@
 """Design system: colours, stylesheet and reusable widgets shared by every page."""
+from functools import lru_cache
 import tempfile
 from pathlib import Path
 
@@ -9,15 +10,17 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QFormLayout, QFrame, QGraphicsD
 
 C = dict(
     navy="#12304A", navy_dark="#0E2438", navy_soft="#1D4467", bg="#F4F6F9", card="#FFFFFF",
-    border="#E3E8EF", row_alt="#F8FAFC", head="#F1F4F8", text="#12304A", muted="#6B7A8C",
+    border="#E3E8EF", row_alt="#F1F4F8", head="#E8EAED", text="#12304A", muted="#6B7A8C",
     green="#178264", green_bg="#E8F5EF", orange="#B7751B", orange_bg="#FFF3DF",
     red="#C24C4C", red_bg="#FCEEEE", gray="#5B6B7D", gray_bg="#EEF1F5",
+    phone="#1E5963", phone_hover="#17444B",
     fuel_green="#22A06B", fuel_orange="#F59E0B", fuel_red="#DC4C4C",
     hover_border="#B9C6D6", soft_hover="#EEF3F9",
 )
 TONES = {"green": (C["green"], C["green_bg"]), "orange": (C["orange"], C["orange_bg"]),
          "red": (C["red"], C["red_bg"]), "gray": (C["gray"], C["gray_bg"]), "navy": (C["navy"], C["head"])}
 
+@lru_cache(maxsize=1)
 def make_icons() -> dict[str, str]:
     """Draw the little chevrons used by drop-downs / spin boxes once, into a temp folder (QSS needs image files)."""
     folder = Path(tempfile.gettempdir()) / "unit_dashboard_icons"
@@ -90,6 +93,9 @@ QPushButton#Ghost:hover {{ background: {C['border']}; }}
 QPushButton#Gray {{ background: {C['gray_bg']}; color: {C['gray']}; border: 1px solid {C['border']};
                     border-radius: 8px; padding: 10px 20px; }}
 QPushButton#Gray:hover {{ background: {C['border']}; }}
+QPushButton#PhoneCall {{ background: {C['phone']}; color: white; border: 1px solid {C['phone']};
+                         border-radius: 8px; padding: 10px 20px; }}
+QPushButton#PhoneCall:hover {{ background: {C['phone_hover']}; border-color: {C['phone_hover']}; }}
 QPushButton[small="true"] {{ padding: 8px 12px; font-size: 13px; }}
 QPushButton#Tab {{ background: white; color: {C['navy']}; border: 1px solid {C['border']};
                    border-radius: 8px; padding: 10px 22px; min-width: 150px; }}
@@ -224,7 +230,8 @@ def clear_layout(layout) -> None:
 
 def btn(text, kind="primary", slot=None, small=False, tip=None) -> QPushButton:
     b = QPushButton(text)
-    b.setObjectName({"primary": "Primary", "outline": "Outline", "ghost": "Ghost", "gray": "Gray"}[kind])
+    b.setObjectName({"primary": "Primary", "outline": "Outline", "ghost": "Ghost", "gray": "Gray",
+                     "phone": "PhoneCall"}[kind])
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     if small:
         b.setProperty("small", True)
@@ -499,8 +506,16 @@ class Avatar(QWidget):
         super().__init__()
         self.name = name
         self.pix = QPixmap(str(photo_path)) if photo_path and photo_path.exists() else None
+        self.scaled_pix = QPixmap()
         self.setMinimumSize(150, 150)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.pix and not self.pix.isNull():
+            self.scaled_pix = self.pix.scaled(
+                self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation)
 
     def paintEvent(self, _e):
         p = QPainter(self)
@@ -509,10 +524,9 @@ class Avatar(QWidget):
         path = QPainterPath()
         path.addRoundedRect(r, 14, 14)
         p.setClipPath(path)
-        if self.pix and not self.pix.isNull():
-            scaled = self.pix.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                     Qt.TransformationMode.SmoothTransformation)
-            p.drawPixmap((self.width() - scaled.width()) // 2, (self.height() - scaled.height()) // 2, scaled)
+        if not self.scaled_pix.isNull():
+            p.drawPixmap((self.width() - self.scaled_pix.width()) // 2,
+                         (self.height() - self.scaled_pix.height()) // 2, self.scaled_pix)
             return
         g = QLinearGradient(0, 0, 0, self.height())
         g.setColorAt(0, QColor(C["navy_soft"]))

@@ -114,6 +114,8 @@ class Store(QObject):
         self.vehicles: list[dict] = []
         self.services: list[dict] = []
         self.orders: list[dict] = []
+        self.meta: dict[str, str] = {}
+        self.lunch_note: str = ""
         self.pending: dict[int, dict] = {}        # officer id -> {"date","method","iso"}
         self.last_summon: dict[int, str] = {}     # officer id -> display date
         self._last_iso: dict[int, str] = {}
@@ -135,6 +137,9 @@ class Store(QObject):
     # ================================================================ load / dump
     def _load(self, data: dict) -> None:
         today = dt.date.today()
+        self.meta = {_s(r["key"]): _s(r["value"]) for r in data["meta"]
+                     if _s(r["key"])}
+        self.lunch_note = self.meta.get("lunch_note", "")
         rows = data["officers"]
         used = {_int(r["id"]) for r in rows} - {None}
         nxt, seen = max(used, default=0) + 1, set()
@@ -227,7 +232,7 @@ class Store(QObject):
                           "multi": s["multi"]} for s in self.services],
             "orders": [{"time": o["iso"], "text": o["text"], "by": o["by"], "status": o.get("status", ORDER_NEW)}
                        for o in self.orders[:MAX_ORDERS]],
-            "meta": [],
+            "meta": [{"key": k, "value": v} for k, v in self.meta.items()],
         }
 
     # ================================================================ transactions
@@ -429,6 +434,15 @@ class Store(QObject):
 
     def add_service(self, svc: dict) -> None:
         self._commit(lambda: self.services.append(dict(svc)), f"تمت إضافة خدمة «{svc['name']}»")
+
+    def set_lunch_note(self, text: str) -> None:
+        """Update the daily cafeteria lunch contents shared across all devices."""
+        note = text.strip()
+
+        def m():
+            self.lunch_note = note
+            self.meta["lunch_note"] = note
+        self._commit(m, "تم تحديث محتويات الوجبة")
 
     def edit_service(self, old_name: str, svc: dict) -> None:
         """Admin: edit an existing product (name / icon / options / multi)."""
