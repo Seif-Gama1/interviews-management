@@ -8,6 +8,11 @@
 
 # new v2
 # python -m PyInstaller --onedir --windowed --name interviews --icon assets/logo.ico --contents-directory . --collect-all piper_tts --collect-all piper --add-data "assets;assets" --add-data "data/unit_data.xlsx;data" --add-data "config.json;." --add-data "ar_JO-clartts-medium.onnx;." --add-data "ar_JO-clartts-medium.onnx.json;." main.py
+
+# python -m PyInstaller --clean --noconfirm --onedir --windowed --name interviews --icon assets/logo.ico --contents-directory . --hidden-import PyQt6.QtMultimedia --distpath dist-no-tts --workpath build-no-tts --add-data "assets;assets" --add-data "data/unit_data.xlsx;data" --add-data "config.json;." main.py
+
+
+# python -m PyInstaller --clean --noconfirm --onedir --windowed --name interviews --icon assets/logo.ico --contents-directory . --hidden-import PyQt6.QtMultimedia --distpath dist-no-tts --workpath build-no-tts --add-data "assets;assets" --add-data "data/unit_data.xlsx;data" --add-data "config.json;." main.py
 """منظومة الاستدعاء والمقابلات — entry point.  Run:  python main.py"""
 import logging
 import os

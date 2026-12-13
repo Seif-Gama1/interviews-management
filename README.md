@@ -28,10 +28,13 @@ service uses a replaceable backend interface in `app/speech.py` for future TTS c
 `ar_JO-kareem-medium.onnx` must be included beside `interviews.exe`; application logs are written to
 `%LOCALAPPDATA%\InterviewsManagement\app.log`.
 
-Optional recorded officer voices can be placed in `assets/voice/officers/` as `<officer id>.wav` or
-`<officer id>.mp3`. The officer ID is in the `officers` sheet. When a new interview request reaches a commander,
-the matching recording plays after the notification chime; if no recording is present, the notification continues
-normally.
+Optional recorded officer voices can be placed in `assets/audio files/names/` using the officer's full name as the
+WAV or MP3 filename. Exact names are preferred; a shortened workbook name is matched only when it uniquely matches
+one recording. Commander announcements prepend the rank clip from `assets/audio files/ranks/`, join names with
+`assets/audio files/other/و.wav`, and use the singular, dual, or plural ending clip for each rank group. Missing clips
+are skipped without interrupting the announcement. ID-based clips in `assets/voice/officers/<officer id>.wav` or
+`.mp3` remain supported as a fallback.
+Regular notifications use `assets/NotificationSound.wav`; interview acceptance keeps its distinct chime.
 
 ## Excel database
 Everything lives in one workbook, one sheet per table (`officers`, `summons`, `interviews`, `vehicles`, `services`,

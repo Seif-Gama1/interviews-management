@@ -3,6 +3,7 @@
 The rules are derived from the shared Excel data, so every PC on the LAN sees the same pending
 actions. Only the side that must act receives the reminder.
 """
+import logging
 import math
 import struct
 import sys
@@ -17,13 +18,15 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabel,
 
 from .auth import ADMIN
 from .sample import ar
-from .speech import SPEECH_AFTER_CHIME_MS, OfficerVoicePlayer
+from .speech import OfficerVoicePlayer
 from .store import ONGOING_INTERVIEW, ORDER_NEW, ORDER_RECEIVED, PENDING_INTERVIEW
 from .ui import btn, clear_layout, label
 
 REPEAT_SECONDS = 5 * 60          # commander: the reminder repeats after five minutes without action
 ADMIN_REPEAT_SECONDS = 60        # admin (مكتب المتابعة) needs a tighter one-minute reminder
 CHECK_MS = 30_000
+VOICE_SILENCE_AFTER_SOUND_MS = 0
+log = logging.getLogger("unit_dashboard")
 
 
 def pending_items(store, role: str) -> list[dict]:
@@ -107,6 +110,8 @@ def pending_items(store, role: str) -> list[dict]:
                        if o["name"] == name and o["rank"] == rank]
             if len(matches) == 1:
                 item["officer_id"] = matches[0]["id"]
+                item["officer_name"] = name
+                item["officer_rank"] = rank
             items.append(item)
 
         # These acknowledgments are changes made by the admin and are relevant to the commander.
@@ -146,7 +151,7 @@ def pending_items(store, role: str) -> list[dict]:
 
 
 class NotificationSound:
-    """Play a short generated chime without adding an audio dependency."""
+    """Play the configured notification sound and distinct interview-acceptance chime."""
 
     def __init__(self, root: Path):
         self.path = self._prepare(root)
@@ -154,7 +159,7 @@ class NotificationSound:
 
     @classmethod
     def _prepare(cls, root: Path, interview_accepted: bool = False) -> Path | None:
-        filename = "interview_accepted.wav" if interview_accepted else "notify.wav"
+        filename = "interview_accepted.wav" if interview_accepted else "NotificationSound.wav"
         temp_filename = f"unit_dashboard_{filename}"
         candidates = [Path(root) / "assets" / filename,
                       Path(tempfile.gettempdir()) / temp_filename]
@@ -195,6 +200,20 @@ class NotificationSound:
 
     def play_interview_accepted(self) -> None:
         self._play(self.interview_accepted_path)
+
+    def delay_before_voice_ms(self, interview_accepted: bool = False) -> int:
+        path = self.interview_accepted_path if interview_accepted else self.path
+        duration_ms = 0
+        if path is not None:
+            try:
+                with wave.open(str(path), "rb") as sound_file:
+                    sample_rate = sound_file.getframerate()
+                    if sample_rate <= 0:
+                        raise wave.Error("invalid sample rate")
+                    duration_ms = round(sound_file.getnframes() * 1000 / sample_rate)
+            except (OSError, wave.Error) as exc:
+                log.warning("Could not read notification sound duration from %s: %s", path, exc)
+        return duration_ms + VOICE_SILENCE_AFTER_SOUND_MS
 
     @staticmethod
     def _play(path: Path | None) -> None:
@@ -324,8 +343,8 @@ class NotificationManager(QObject):
         self.popup = NotificationPopup(window)
         self.sound = NotificationSound(Path(root))
         self.officer_voice = OfficerVoicePlayer(Path(root), self) if self.role != ADMIN else None
-        self._pending_voice_ids: list[int] = []
-        self._voice_timer = QTimer(self, singleShot=True, interval=SPEECH_AFTER_CHIME_MS)
+        self._pending_voices: list[tuple[int, str, str]] = []
+        self._voice_timer = QTimer(self, singleShot=True)
         self._voice_timer.timeout.connect(self._play_officer_voices)
         # TEMPORARILY DISABLED: Piper/AI speech synthesis. Keep this as None until the
         # model feature is re-enabled; notification chimes and popup UI remain active.
@@ -389,15 +408,19 @@ class NotificationManager(QObject):
             self.popup.raise_()
             self.popup.activateWindow()
             new_items = [item for item in items if item["source"] in new_sources]
-            if any(item.get("sound") == "interview_accepted" for item in new_items):
+            interview_accepted = any(item.get("sound") == "interview_accepted"
+                                     for item in new_items)
+            if interview_accepted:
                 self.sound.play_interview_accepted()
             else:
                 self.sound.play()
             if self.officer_voice is not None:
-                self._pending_voice_ids.extend(
-                    item["officer_id"] for item in new_items if "officer_id" in item)
-                if self._pending_voice_ids:
-                    self._voice_timer.start()
+                self._pending_voices.extend(
+                    (item["officer_id"], item["officer_name"], item["officer_rank"])
+                    for item in new_items
+                    if all(key in item for key in ("officer_id", "officer_name", "officer_rank")))
+                if self._pending_voices:
+                    self._voice_timer.start(self.sound.delay_before_voice_ms(interview_accepted))
             self._last_alert = now
         elif self.popup.isVisible():
             self.popup.set_items(items)
@@ -414,9 +437,9 @@ class NotificationManager(QObject):
         self.popup.activateWindow()
 
     def _play_officer_voices(self) -> None:
-        officer_ids, self._pending_voice_ids = self._pending_voice_ids, []
+        officers, self._pending_voices = self._pending_voices, []
         if self.officer_voice is not None:
-            self.officer_voice.play_for_officers(officer_ids)
+            self.officer_voice.play_interview_announcements(officers)
 
     # TEMPORARILY DISABLED: AI speech announcement handler.
     # def _announce(self, items) -> None:

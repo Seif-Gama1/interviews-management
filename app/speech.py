@@ -6,9 +6,10 @@ import logging
 from pathlib import Path
 import sys
 import tempfile
-from typing import Protocol
+import unicodedata
 import uuid
 import wave
+from typing import Protocol
 
 from PyQt6.QtCore import QObject, QThread, QTimer, Qt, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer, QSoundEffect
@@ -19,7 +20,6 @@ log = logging.getLogger("unit_dashboard")
 VOICE_MODEL = "ar_JO-clartts-medium.onnx"
 SPEECH_RATE = 1.15
 PLAYBACK_TIMEOUT_MS = 30_000
-SPEECH_AFTER_CHIME_MS = 700
 VOICE_CLIPS_DIR = "assets/voice"
 
 
@@ -54,8 +54,95 @@ def clip_for(text: str, root: Path) -> Path:
     return root / VOICE_CLIPS_DIR / f"{key}.mp3"
 
 
-def officer_voice_for(officer_id: int, root: Path) -> Path | None:
-    """Find an optional recorded voice clip for an officer."""
+def _voice_name_key(name: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", name).split()).casefold()
+
+
+def _voice_files(folder: Path) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    try:
+        return [path for path in folder.iterdir()
+                if path.is_file() and path.suffix.casefold() in {".wav", ".mp3"}]
+    except OSError:
+        log.exception("Could not read officer voice recordings from %s", folder)
+        return []
+
+
+def _exact_voice_recording(category: str, name: str, root: Path) -> Path | None:
+    folder = Path(root) / "assets" / "audio files" / category
+    key = _voice_name_key(name)
+    matches = [path for path in _voice_files(folder) if _voice_name_key(path.stem) == key]
+    if matches:
+        return next((path for path in matches if path.suffix.casefold() == ".wav"), matches[0])
+    return None
+
+
+def _named_officer_voice(name: str, root: Path) -> Path | None:
+    folder = Path(root) / "assets" / "audio files" / "names"
+    files = _voice_files(folder)
+    key = _voice_name_key(name)
+    exact = [path for path in files if _voice_name_key(path.stem) == key]
+    if exact:
+        return next((path for path in exact if path.suffix.casefold() == ".wav"), exact[0])
+
+    prefixes = [path for path in files if _voice_name_key(path.stem).startswith(f"{key} ")]
+    matching_names = {_voice_name_key(path.stem) for path in prefixes}
+    if len(matching_names) == 1:
+        return next((path for path in prefixes if path.suffix.casefold() == ".wav"), prefixes[0])
+    if len(matching_names) > 1:
+        log.warning("Officer name %r matches multiple voice recordings; skipping name lookup", name)
+    return None
+
+
+def officer_announcement_paths(
+        officers: Iterable[tuple[int, str, str]], root: Path) -> list[Path]:
+    """Build recorded announcement sequences, grouped by rank and available name clips."""
+    groups: dict[str, tuple[str, list[Path]]] = {}
+    for officer_id, name, rank in officers:
+        name_path = officer_voice_for(officer_id, root, name)
+        if name_path is None:
+            continue
+        rank_key = _voice_name_key(rank)
+        if rank_key not in groups:
+            groups[rank_key] = (rank, [])
+        groups[rank_key][1].append(name_path)
+
+    endings = {
+        1: "يستأذن بالدخول",
+        2: "يستأذنان بالدخول",
+    }
+    sequence: list[Path] = []
+    for rank, names in groups.values():
+        rank_path = _exact_voice_recording("ranks", rank, root)
+        if rank_path:
+            sequence.append(rank_path)
+        elif rank:
+            log.warning("No recorded rank clip found for %r", rank)
+
+        conjunction = _exact_voice_recording("other", "و", root) if len(names) > 1 else None
+        if len(names) > 1 and conjunction is None:
+            log.warning("No recorded conjunction clip found for multiple interview names")
+        for index, name_path in enumerate(names):
+            if index and conjunction:
+                sequence.append(conjunction)
+            sequence.append(name_path)
+
+        ending = endings.get(len(names), "يستأذنون بالدخول")
+        ending_path = _exact_voice_recording("other", ending, root)
+        if ending_path:
+            sequence.append(ending_path)
+        else:
+            log.warning("No recorded announcement ending found for %d interview names", len(names))
+    return sequence
+
+
+def officer_voice_for(officer_id: int, root: Path, officer_name: str = "") -> Path | None:
+    """Find an optional name-based recording, then fall back to the officer-ID convention."""
+    if officer_name:
+        path = _named_officer_voice(officer_name, root)
+        if path:
+            return path
     folder = Path(root) / VOICE_CLIPS_DIR / "officers"
     for suffix in (".wav", ".mp3"):
         path = folder / f"{officer_id}{suffix}"
@@ -80,12 +167,11 @@ class OfficerVoicePlayer(QObject):
         self._player.mediaStatusChanged.connect(self._on_media_status_changed)
         self._player.errorOccurred.connect(self._on_error)
 
-    def play_for_officers(self, officer_ids: Iterable[int]) -> None:
+    def play_interview_announcements(self, officers: Iterable[tuple[int, str, str]]) -> None:
         if self._stopped:
             return
-        for officer_id in officer_ids:
-            path = officer_voice_for(officer_id, self._root)
-            if path and path != self._current and path not in self._queue:
+        for path in officer_announcement_paths(officers, self._root):
+            if path:
                 self._queue.append(path)
         self._play_next()
 
